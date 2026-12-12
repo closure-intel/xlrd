@@ -1414,6 +1414,7 @@ def unpack_SST_table(datatab, nstrings):
             phosz = local_unpack('<i', data[pos:pos+4])[0]
             pos += 4
         accstrg = UNICODE_LITERAL('')
+        validate_surrogates = False
         charsgot = 0
         while 1:
             charsneed = nchars - charsgot
@@ -1421,16 +1422,13 @@ def unpack_SST_table(datatab, nstrings):
                 # Uncompressed UTF-16
                 charsavail = local_min((datalen - pos) >> 1, charsneed)
                 rawstrg = data[pos:pos+2*charsavail]
-                # if DEBUG: print "SST U16: nchars=%d pos=%d rawstrg=%r" % (nchars, pos, rawstrg)
                 try:
                     accstrg += unicode(rawstrg, "utf_16_le")
-                except:
-                    # print "SST U16: nchars=%d pos=%d rawstrg=%r" % (nchars, pos, rawstrg)
-                    # Probable cause: dodgy data e.g. unfinished surrogate pair.
-                    # E.g. file unicode2.xls in pyExcelerator's examples has cells containing
-                    # unichr(i) for i in range(0x100000)
-                    # so this will include 0xD800 etc
-                    raise
+                except UnicodeDecodeError:
+                    # The two code units of a surrogate pair can span CONTINUE records.
+                    raw_fragment = rawstrg.decode("utf_16_le", errors="surrogatepass")
+                    accstrg += raw_fragment
+                    validate_surrogates = True
                 pos += 2*charsavail
             else:
                 # Note: this is COMPRESSED (not ASCII!) encoding!!!
@@ -1447,6 +1445,10 @@ def unpack_SST_table(datatab, nstrings):
             datalen = len(data)
             options = local_BYTES_ORD(data[0])
             pos = 1
+
+        if validate_surrogates:
+            # Decode the assembled string strictly so an unpaired surrogate still fails.
+            accstrg = accstrg.encode("utf_16_le", errors="surrogatepass").decode("utf_16_le")
 
         if rtcount:
             runs = []
